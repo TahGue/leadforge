@@ -78,7 +78,7 @@ export function cleanKeywords(values: unknown, max: number, drop: Iterable<strin
   return out;
 }
 
-interface TaxonomyEntry {
+export interface TaxonomyEntry {
   id: string;
   code: string;
   name: string;
@@ -86,7 +86,7 @@ interface TaxonomyEntry {
   aliases: string[];
 }
 
-async function taxonomyEntries(db: Db): Promise<TaxonomyEntry[]> {
+export async function taxonomyEntries(db: Db): Promise<TaxonomyEntry[]> {
   const index = await loadTaxonomy(db);
   const ids = [...index.byId.keys()];
   const aliases = await db.industryAlias.findMany({ where: { industryId: { in: ids } }, select: { industryId: true, alias: true } });
@@ -159,6 +159,14 @@ Rules:
 - exclude: 0 to 8 short words that identify look-alike businesses the user most likely does NOT want (for example retail shops vs. manufacturers, schools and courses, job boards, directories, hobby clubs). Never exclude a word that wanted companies would also use.
 - No explanations outside the JSON.`;
 
+/** One line per taxonomy node for a prompt: "code | name (in parent) | e.g. aliases". */
+export function taxonomyListing(entries: TaxonomyEntry[]): string {
+  return [...entries]
+    .sort((a, b) => a.code.localeCompare(b.code))
+    .map((e) => `${e.code} | ${e.name}${e.parent ? ` (in ${e.parent})` : ""}${e.aliases.length ? ` | e.g. ${e.aliases.slice(0, 6).join(", ")}` : ""}`)
+    .join("\n");
+}
+
 /** Ask the local model. Throws on transport errors or unusable output. */
 export async function aiSuggestion(
   query: string,
@@ -167,10 +175,7 @@ export async function aiSuggestion(
   fetchImpl: typeof fetch = fetch,
 ): Promise<KeywordSuggestion> {
   const entries = await taxonomyEntries(db);
-  const taxonomyList = entries
-    .sort((a, b) => a.code.localeCompare(b.code))
-    .map((e) => `${e.code} | ${e.name}${e.parent ? ` (in ${e.parent})` : ""}${e.aliases.length ? ` | e.g. ${e.aliases.slice(0, 6).join(", ")}` : ""}`)
-    .join("\n");
+  const taxonomyList = taxonomyListing(entries);
   const response = await fetchImpl(`${settings.url}/api/chat`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -192,18 +197,12 @@ export async function aiSuggestion(
   return parseAiAnswer(query, content, entries);
 }
 
-/** Validate the model's JSON against the taxonomy; never trust codes or keywords blindly. */
-export function parseAiAnswer(query: string, content: string, entries: TaxonomyEntry[]): KeywordSuggestion {
-  let answer: { industries?: unknown; include?: unknown; exclude?: unknown };
-  try {
-    answer = JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
-  } catch {
-    throw new Error("model did not return JSON");
-  }
+/** The model's industry picks that exist in the taxonomy, deduplicated, confidence capped. */
+export function pickIndustries(items: unknown, entries: TaxonomyEntry[], max: number): SuggestedIndustry[] {
   const byCode = new Map(entries.map((e) => [e.code.toLowerCase(), e]));
   const industries: SuggestedIndustry[] = [];
-  for (const item of Array.isArray(answer.industries) ? answer.industries : []) {
-    const pick = item as { code?: unknown; confidence?: unknown; reason?: unknown };
+  for (const item of Array.isArray(items) ? items : []) {
+    const pick = (item ?? {}) as { code?: unknown; confidence?: unknown; reason?: unknown };
     const entry = typeof pick.code === "string" ? byCode.get(pick.code.trim().toLowerCase()) : undefined;
     if (!entry || industries.some((i) => i.industryId === entry.id)) continue;
     const confidence = typeof pick.confidence === "number" && Number.isFinite(pick.confidence) ? pick.confidence : 0.5;
@@ -214,8 +213,20 @@ export function parseAiAnswer(query: string, content: string, entries: TaxonomyE
       confidence: Math.round(Math.min(AI_MAX_CONFIDENCE, Math.max(0, confidence)) * 100) / 100,
       reason: typeof pick.reason === "string" ? pick.reason.slice(0, 160) : "suggested by local AI",
     });
-    if (industries.length >= MAX_INDUSTRIES) break;
+    if (industries.length >= max) break;
   }
+  return industries;
+}
+
+/** Validate the model's JSON against the taxonomy; never trust codes or keywords blindly. */
+export function parseAiAnswer(query: string, content: string, entries: TaxonomyEntry[]): KeywordSuggestion {
+  let answer: { industries?: unknown; include?: unknown; exclude?: unknown };
+  try {
+    answer = JSON.parse(content.replace(/^```(?:json)?\s*|\s*```$/g, ""));
+  } catch {
+    throw new Error("model did not return JSON");
+  }
+  const industries = pickIndustries(answer.industries, entries, MAX_INDUSTRIES);
   if (!industries.length) throw new Error("model chose no valid taxonomy code");
   const includeKeywords = cleanKeywords([query, ...(Array.isArray(answer.include) ? answer.include : [])], MAX_INCLUDE);
   // An exclude that is also an include (or the query itself) would filter out the very companies wanted.

@@ -21,6 +21,7 @@ import { api } from "@/lib/client";
 import { GeoPicker, type GeoOptions, type LocationValue } from "./geo-picker";
 import { IndustryPicker, type IndustryFilterValue, type IndustryNode } from "./industry-picker";
 import { KeywordDetector, type KeywordSuggestion } from "./keyword-detector";
+import { WebsiteProfiler, type WebsiteProfile } from "./website-profiler";
 
 export interface WizardSource {
   id: string;
@@ -201,6 +202,27 @@ export function ProjectWizard({
     setExcludeKeywords((text) => merge(text, suggestion.excludeKeywords));
   }
 
+  // A website profile is a keyword suggestion plus countries, and it names the project when that is still empty.
+  function applyProfile(profile: WebsiteProfile) {
+    applySuggestion(profile);
+    if (profile.countries.length) {
+      setLocations((current) => [
+        ...current,
+        ...profile.countries
+          .filter((c) => !current.some((l) => l.mode === "INCLUDE" && l.level === "COUNTRY" && l.countryIso2 === c.iso2))
+          .map((c) => ({ mode: "INCLUDE" as const, level: "COUNTRY" as const, countryIso2: c.iso2, includeNearby: false, label: c.name })),
+      ]);
+      if (form.getValues("geographicMode") === "WORLDWIDE") form.setValue("geographicMode", "COUNTRY");
+    }
+    if (!form.getValues("name").trim()) {
+      const buyers = profile.industries.slice(0, 2).map((i) => i.name).join(" and ");
+      form.setValue("name", `Buyers for ${profile.title?.split(/[|–—-]/)[0]?.trim() || new URL(profile.url).hostname}: ${buyers}`.slice(0, 120));
+    }
+    if (!form.getValues("description").trim()) {
+      form.setValue("description", [`From ${profile.url}.`, profile.offer && `Offer: ${profile.offer}`, profile.buyers && `Likely buyers: ${profile.buyers}`].filter(Boolean).join(" "));
+    }
+  }
+
   const industryName = useMemo(() => {
     const map = new Map<string, string>();
     for (const sector of industries) {
@@ -304,6 +326,7 @@ export function ProjectWizard({
 
           {step === 0 ? (
             <div className="space-y-3">
+              <WebsiteProfiler onApply={applyProfile} />
               <label className="block text-xs">
                 <span className="muted">Name</span>
                 <input className="input mt-1" {...form.register("name", { required: true })} placeholder="Construction companies in Gothenburg" />
