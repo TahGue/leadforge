@@ -28,6 +28,9 @@ DEFAULT_COLUMNS: dict[str, list[str]] = {
     "postal_code": ["postal_code", "postcode", "zip", "postnummer"],
     "address": ["address", "street", "gatuadress", "adress"],
     "phone": ["phone", "telephone", "telefon"],
+    "email": ["email", "e-mail", "epost", "e-post"],
+    # Where this one record can be looked up; without it the dataset's own address is cited.
+    "source_url": ["source_url", "record_url"],
     "industry_code": ["nace", "sni", "nace_code", "sni_code", "industry_code"],
     "industry_label": ["industry", "sector", "branch", "bransch", "nace_label"],
     "employee_range": ["employees", "employee_range", "size", "anstallda"],
@@ -120,7 +123,7 @@ class OpenDatasetAdapter(SourceAdapter):
                 record = CompanyRecord(
                     source_record_id=_pick(row, columns["source_record_id"]) or f"row-{index + 1}",
                     name=name,
-                    source_url=self.policy.get("baseUrl"),
+                    source_url=_pick(row, columns["source_url"]) or self.policy.get("baseUrl"),
                     website=_pick(row, columns["website"]),
                     registration_number=_pick(row, columns["registration_number"]),
                     legal_form=_pick(row, columns["legal_form"]),
@@ -130,6 +133,7 @@ class OpenDatasetAdapter(SourceAdapter):
                     postal_code=_pick(row, columns["postal_code"]),
                     address=_pick(row, columns["address"]),
                     phone=_pick(row, columns["phone"]),
+                    email=_pick(row, columns["email"]),
                     industry_label=_pick(row, columns["industry_label"]),
                     industry_codes=[IndustryCode(scheme=scheme if scheme in {"NACE", "SNI", "ISIC", "NAICS"} else "NACE", code=code)] if code else [],
                     employee_range=_pick(row, columns["employee_range"]),

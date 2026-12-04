@@ -36,10 +36,10 @@ def test_domain_list_dedupes_and_normalizes() -> None:
 def test_open_dataset_reads_csv_and_filters_scope(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings, "imports_dir", str(tmp_path))
     (tmp_path / "registry.csv").write_text(
-        "orgnr;name;city;country;sni;website\n"
-        "556000-0001;Bygg AB;Göteborg;SE;41200;bygg.se\n"
-        "556000-0002;Mjukvara AB;Stockholm;SE;62010;mjuk.se\n"
-        "556000-0003;Hamburg GmbH;Hamburg;DE;41200;hh.de\n",
+        "orgnr;name;city;country;sni;website;E-post;record_url\n"
+        "556000-0001;Bygg AB;Göteborg;SE;41200;bygg.se;info@bygg.se;https://register.example/556000-0001\n"
+        "556000-0002;Mjukvara AB;Stockholm;SE;62010;mjuk.se;;\n"
+        "556000-0003;Hamburg GmbH;Hamburg;DE;41200;hh.de;;\n",
         encoding="utf-8",
     )
     adapter = get_adapter("open_dataset", {"path": "registry.csv", "industryScheme": "SNI"}, {"licence": "CC0"})
@@ -49,6 +49,8 @@ def test_open_dataset_reads_csv_and_filters_scope(tmp_path: Path, monkeypatch: p
     assert records[0].registration_number == "556000-0001"
     assert records[0].industry_codes[0].code == "41200"
     assert records[0].licence == "CC0"
+    assert records[0].email == "info@bygg.se"
+    assert records[0].source_url == "https://register.example/556000-0001"  # the record's own link, when the file has one
 
 
 def test_open_dataset_rejects_path_traversal(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
