@@ -29,6 +29,24 @@ def test_detects_role_accounts() -> None:
     assert normalize_email("info@acme.se").is_role_account is True
     assert normalize_email("sales+eu@acme.se").is_role_account is True
     assert normalize_email("anna.svensson@acme.se").is_role_account is False
+    # Function mailboxes in the languages we crawl, not only English ones.
+    for local in ("kontakt", "hej", "order", "kundtjanst", "vertrieb", "myynti", "amministrazione", "salg"):
+        assert normalize_email(f"{local}@acme.se").is_role_account is True, local
+    # A first name or a place is not a function: those stay with human review.
+    for local in ("johan", "stockholm", "anna", "fotograf"):
+        assert normalize_email(f"{local}@acme.se").is_role_account is False, local
+
+
+def test_role_accounts_match_the_typescript_list() -> None:
+    """Both runtimes decide promotion without review from this list: it must not drift."""
+    import re
+    from pathlib import Path
+
+    from leadforge.normalize import ROLE_PREFIXES
+
+    source = (Path(__file__).parents[1] / "packages/shared/src/email.ts").read_text(encoding="utf-8")
+    block = source.split("const ROLE_PREFIXES = new Set([", 1)[1].split("]);", 1)[0]
+    assert set(re.findall(r'^\s*"([^"]+)",', block, flags=re.M)) == ROLE_PREFIXES
 
 
 def test_detects_free_and_disposable() -> None:

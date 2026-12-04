@@ -11,11 +11,31 @@ EMAIL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Shared mailboxes of a function, never a person's name: only these are promoted without review.
+# Keep in step with ROLE_PREFIXES in packages/shared/src/email.ts (tests/test_normalize.py compares them).
 ROLE_PREFIXES = {
-    "admin", "billing", "careers", "contact", "customerservice", "hello", "help", "hi",
-    "hr", "info", "inquiries", "jobs", "legal", "mail", "marketing", "media", "noreply",
-    "no-reply", "office", "press", "privacy", "recruiting", "sales", "security", "support",
-    "team", "webmaster",
+    "admin", "billing", "careers", "contact", "customerservice", "hello", "help", "hi", "hr",
+    "info", "inquiries", "jobs", "legal", "mail", "marketing", "media", "noreply", "no-reply",
+    "office", "press", "privacy", "recruiting", "sales", "security", "support", "team", "webmaster",
+    # English
+    "accounting", "accounts", "bookings", "booking", "customercare", "enquiries", "feedback",
+    "finance", "invoice", "invoices", "mailbox", "order", "orders", "postmaster", "procurement",
+    "purchasing", "reception", "reservations", "service", "shop", "store", "welcome",
+    # Swedish
+    "bestallning", "boka", "bokning", "butik", "butiken", "ekonomi", "epost", "faktura", "fakturor",
+    "forsaljning", "hej", "information", "inkop", "jobb", "kontakt", "kontakta", "kontaktcenter",
+    "kundcenter", "kundservice", "kundtjanst", "offert", "post", "redaktion", "registrator", "salj",
+    "vaxel",
+    # Danish and Norwegian
+    "bestilling", "firmapost", "hei", "kundeservice", "ordre", "regnskap", "salg",
+    # German
+    "bestellung", "bewerbung", "buchhaltung", "einkauf", "empfang", "hallo", "karriere",
+    "kundenservice", "presse", "rechnung", "verkauf", "vertrieb", "zentrale",
+    # Finnish
+    "asiakaspalvelu", "laskutus", "myynti", "posti", "tilaukset", "toimisto",
+    # Italian
+    "acquisti", "amministrazione", "assistenza", "commerciale", "contabilita", "contatti", "ordini",
+    "prenotazioni", "redazione", "segreteria", "ufficio", "vendite",
 }
 
 DISPOSABLE_DOMAINS = {

@@ -246,7 +246,7 @@ export function sourceEmailPromotable(raw: string | null | undefined, companyDom
  * general contact, with the source record as evidence. It starts DISCOVERED, so the
  * verification stage checks its domain and mail servers like any crawled address.
  */
-async function addSourceEmail(tx: Tx, candidate: CompanyCandidate, companyId: string, companyDomain: string | null, extractor: string) {
+export async function addSourceEmail(tx: Tx, candidate: CompanyCandidate, companyId: string, companyDomain: string | null, extractor: string) {
   const email = sourceEmailPromotable(candidate.email, companyDomain);
   if (!email) return;
   const suppressed = await tx.suppressionEntry.findFirst({
