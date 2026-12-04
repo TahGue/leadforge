@@ -150,7 +150,7 @@ def test_overpass_skips_an_unavailable_country_instead_of_failing_the_run(monkey
     monkeypatch.setattr(osm_overpass, "make_client", lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(osm_overpass, "AREA_RETRY_SECONDS", 0)
     monkeypatch.setattr(osm_overpass, "validate_url", lambda url: url)
-    adapter = osm_overpass.OverpassAdapter({}, {"rateLimit": {"requestsPerMinute": 60000}})
+    adapter = osm_overpass.OverpassAdapter({"endpoint": "https://overpass.test/api/interpreter"}, {"rateLimit": {"requestsPerMinute": 60000}})
     scope = Scope(
         worldwide=False,
         keywords=["olive oil"],
@@ -165,3 +165,77 @@ def test_overpass_skips_an_unavailable_country_instead_of_failing_the_run(monkey
     only_it = Scope(worldwide=False, keywords=["olive oil"], areas=[ScopeArea(level="COUNTRY", country="IT", name="Italy")])
     with pytest.raises(httpx.TransportError):
         asyncio.run(collect(adapter, {}, only_it))
+
+
+def _overpass(monkeypatch: pytest.MonkeyPatch, handler: object, config: dict[str, object] | None = None) -> object:
+    import httpx
+
+    from leadforge.sources import osm_overpass
+
+    monkeypatch.setattr(osm_overpass, "make_client", lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(handler)))  # type: ignore[arg-type]
+    monkeypatch.setattr(osm_overpass, "AREA_RETRY_SECONDS", 0)
+    monkeypatch.setattr(osm_overpass, "validate_url", lambda url: url)
+    return osm_overpass.OverpassAdapter(config or {}, {"rateLimit": {"requestsPerMinute": 60000}})
+
+
+TWO_COUNTIES = Scope(
+    worldwide=False,
+    sector_codes=["construction"],
+    areas=[ScopeArea(level="COUNTRY", country="SE", name="Sweden"), ScopeArea(level="COUNTRY", country="NO", name="Norway")],
+)
+ELEMENT = {"type": "node", "id": 9, "tags": {"name": "Bygg AB", "website": "https://bygg.se", "craft": "builder", "email": "info@bygg.se"}}
+
+
+def test_overpass_falls_back_to_the_next_public_instance(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from leadforge.sources.osm_overpass import DEFAULT_ENDPOINTS
+
+    main, broken, healthy = (httpx.URL(url).host for url in DEFAULT_ENDPOINTS)
+    hosts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == main:
+            raise httpx.ConnectError("connection refused")
+        if request.url.host == broken:
+            # A broken instance answers 200 with an HTML error page.
+            return httpx.Response(200, text="<html>Error: runtime error: open64: No such file</html>")
+        return httpx.Response(200, json={"elements": [{**ELEMENT, "id": len(hosts)}]})
+
+    adapter = _overpass(monkeypatch, handler)
+    records = asyncio.run(collect(adapter, {}, TWO_COUNTIES))
+    assert [r.email for r in records] == ["info@bygg.se", "info@bygg.se"]
+    assert adapter.skipped_areas == []  # type: ignore[attr-defined]
+    # The first area walks the list; the second goes straight to the instance that answered.
+    assert hosts == [main, broken, healthy, healthy]
+
+
+def test_overpass_busy_instance_is_skipped_and_refusal_everywhere_stops(monkeypatch: pytest.MonkeyPatch) -> None:
+    import httpx
+
+    from leadforge.net import PolicyStop
+
+    config: dict[str, object] = {"endpoint": "https://a.test/api", "fallbackEndpoints": ["https://b.test/api", "https://a.test/api"]}
+    hosts: list[str] = []
+
+    def busy_then_ok(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        if request.url.host == "a.test":
+            return httpx.Response(429, text="rate limited")
+        return httpx.Response(200, json={"elements": [ELEMENT]})
+
+    one = Scope(worldwide=False, sector_codes=["construction"], areas=[ScopeArea(level="COUNTRY", country="SE", name="Sweden")])
+    assert len(asyncio.run(collect(_overpass(monkeypatch, busy_then_ok, config), {}, one))) == 1
+    assert hosts == ["a.test", "b.test"]  # the configured instance first, its mirror once
+
+    with pytest.raises(PolicyStop):
+        asyncio.run(collect(_overpass(monkeypatch, lambda request: httpx.Response(429), config), {}, one))
+
+    # A query the server gave up on ("remark") is an outage, not an empty area.
+    remark = {"elements": [], "remark": "runtime error: Query timed out in \"query\" at line 1 after 61 seconds."}
+    adapter = _overpass(monkeypatch, lambda request: httpx.Response(200, json=remark), config)
+    with pytest.raises(httpx.TransportError):
+        asyncio.run(collect(adapter, {}, one))
+    # A configured instance never falls back to the public ones.
+    assert _overpass(monkeypatch, busy_then_ok, {"endpoint": "https://a.test/api"})._endpoints() == ["https://a.test/api"]  # type: ignore[attr-defined]

@@ -64,7 +64,7 @@ Terminate TLS in front of `127.0.0.1:3000` (Caddy, nginx or Traefik). Forward `X
 
 1. **Sources:** review each source's terms and licence, record permitted use and attribution, confirm automated access, then approve. Unreviewed sources never run.
 2. **Open datasets:** put registry exports in `data/imports/` (mounted read-only) and point the source's `config.path` at them.
-3. **OpenStreetMap:** prefer a self-hosted Overpass instance (`config.endpoint`). Public instances are shared and rate limited.
+3. **OpenStreetMap:** prefer a self-hosted Overpass instance (`config.endpoint`). Public instances are shared and rate limited. Without a configured endpoint the adapter tries the public instances in turn and stays with the one that answers; list mirrors of your own instance in `config.fallbackEndpoints`. Keep `config.timeoutSeconds` at 60 or below on public instances: some refuse longer queries outright.
 4. **Crawler limits:** `CRAWLER_GLOBAL_CONCURRENCY` (jobs in parallel; one per domain), `CRAWLER_DELAY_MS`, `CRAWLER_MAX_RESPONSE_MB`. Projects set their own rate, page and depth budgets.
 5. **Browser rendering:** build the crawler with `CRAWLER_INSTALL_BROWSER=true` and set `CRAWLER_PLAYWRIGHT_ENABLED=true`. Projects must also opt in.
 6. **Local AI:** `docker compose --profile ai up -d`, pull candidate models (`docker compose exec ollama ollama pull <model>`), and benchmark them with the production prompt and grounding check:

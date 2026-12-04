@@ -3,6 +3,9 @@
 Finds businesses with a website tag inside the project's areas. Usage rules:
   * disabled until an operator approves the source policy (it ships UNREVIEWED);
   * prefer a self-hosted Overpass instance (``config.endpoint``) for volume;
+  * without one, the public instances are tried in turn: when one is down or busy
+    the next answers, and the one that answered is asked first for the next area
+    (``config.fallbackEndpoints`` names the mirrors of a configured endpoint);
   * one query per area, spaced by the source rate limit, with a server timeout;
   * ODbL requires attribution ("© OpenStreetMap contributors") and share-alike
     for derived databases; the licence is stored on every record.
@@ -21,7 +24,13 @@ from ..net import PolicyStop, make_client
 from ..safety import validate_url
 from .base import CompanyRecord, Scope, ScopeArea, SourceAdapter, SourcePolicy
 
-DEFAULT_ENDPOINT = "https://overpass-api.de/api/interpreter"
+# Public instances carrying the whole planet, main instance first.
+DEFAULT_ENDPOINTS = (
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+    "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+)
+DEFAULT_ENDPOINT = DEFAULT_ENDPOINTS[0]
 AREA_ATTEMPTS = 2
 AREA_RETRY_SECONDS = 60.0
 
@@ -163,14 +172,33 @@ def to_record(element: dict[str, Any], licence: str | None) -> CompanyRecord | N
         return None
 
 
+def _elements(response: httpx.Response) -> list[dict[str, Any]] | None:
+    """The elements of a real answer; None for an error page or a query the server gave up on."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None  # instances report a broken database as an HTML page with status 200
+    if not isinstance(body, dict):
+        return None
+    elements: list[dict[str, Any]] = body.get("elements") or []
+    if not elements and "error" in str(body.get("remark") or "").lower():
+        return None  # "runtime error: Query timed out ..." comes with status 200 too
+    return elements
+
+
 class OverpassAdapter(SourceAdapter):
     source_name = "osm_overpass"
+
+    def __init__(self, config: dict[str, Any], policy: dict[str, Any]) -> None:
+        super().__init__(config, policy)
+        self._preferred = 0  # index of the instance that answered last
 
     async def search(self, query: dict[str, Any], scope: Scope, filters: dict[str, Any], limit: int) -> AsyncIterator[CompanyRecord]:
         if scope.worldwide:
             raise PolicyStop("overpass_requires_bounded_area")
-        endpoint = str(self.config.get("endpoint") or self.policy.get("baseUrl") or DEFAULT_ENDPOINT)
-        validate_url(endpoint)
+        endpoints = self._endpoints()
+        for endpoint in endpoints:
+            validate_url(endpoint)
         timeout = int(self.config.get("timeoutSeconds") or 60)
         rpm = int((self.policy.get("rateLimit") or {}).get("requestsPerMinute") or 2)
         tag_filters = _filters(scope)
@@ -184,7 +212,7 @@ class OverpassAdapter(SourceAdapter):
                     continue
                 if index:
                     await asyncio.sleep(60 / max(rpm, 1))
-                elements = await self._fetch_area(client, endpoint, q, rpm)
+                elements = await self._fetch_area(client, endpoints, q)
                 if elements is None:
                     # A busy public server must not cost the whole multi-country run:
                     # skip this area, keep going, and report it (the run ends PARTIAL).
@@ -205,22 +233,48 @@ class OverpassAdapter(SourceAdapter):
             # Nothing came back at all: let the runner retry the run later.
             raise httpx.TransportError(f"overpass unavailable for all areas: {', '.join(self.skipped_areas)}")
 
-    async def _fetch_area(self, client: httpx.AsyncClient, endpoint: str, query: str, rpm: int) -> list[dict[str, Any]] | None:
-        """One area's elements, retried once after a server error or timeout; None if it stays unavailable."""
+    def _endpoints(self) -> list[str]:
+        """The configured instance and its mirrors, or the public instances when none is configured."""
+        configured = self.config.get("endpoint") or self.policy.get("baseUrl")
+        extra = self.config.get("fallbackEndpoints")
+        listed = [configured, *(extra if isinstance(extra, list) else [])] if configured else list(DEFAULT_ENDPOINTS)
+        return list(dict.fromkeys(str(url) for url in listed if url))
+
+    async def _fetch_area(self, client: httpx.AsyncClient, endpoints: list[str], query: str) -> list[dict[str, Any]] | None:
+        """One area's elements from the first instance that answers; None if all stay unavailable.
+
+        Every instance is asked in turn, starting with the one that answered last; the whole
+        round is repeated once after a pause. An instance that is down, busy, refusing or
+        answering with an error page only costs a move to the next one.
+        """
+        refusals: dict[str, int] = {}
         for attempt in range(AREA_ATTEMPTS):
             if attempt:
                 await asyncio.sleep(AREA_RETRY_SECONDS)
-            try:
-                response = await client.post(endpoint, data={"data": query})
-            except httpx.TimeoutException:
-                continue
-            if response.status_code in {429, 403}:
-                raise PolicyStop(f"overpass_http_{response.status_code}")
-            if response.status_code >= 500:
-                continue
-            response.raise_for_status()
-            elements: list[dict[str, Any]] = response.json().get("elements", [])
-            return elements
+            for offset in range(len(endpoints)):
+                index = (self._preferred + offset) % len(endpoints)
+                endpoint = endpoints[index]
+                try:
+                    response = await client.post(endpoint, data={"data": query})
+                except httpx.TransportError:
+                    refusals.pop(endpoint, None)
+                    continue
+                if response.status_code in {429, 403}:
+                    refusals[endpoint] = response.status_code
+                    continue
+                refusals.pop(endpoint, None)
+                if response.status_code == 400:
+                    response.raise_for_status()  # a malformed query is our bug, not an outage
+                if response.status_code != 200:
+                    continue
+                elements = _elements(response)
+                if elements is None:
+                    continue
+                self._preferred = index
+                return elements
+        if len(refusals) == len(endpoints):
+            # Every instance refuses us: that is a policy matter, not a busy server.
+            raise PolicyStop(f"overpass_http_{max(refusals.values())}")
         return None
 
     async def get_policy(self) -> SourcePolicy:
