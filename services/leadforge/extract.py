@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import unquote, urljoin, urlsplit
 
 import phonenumbers
 from selectolax.lexbor import LexborHTMLParser as HTMLParser
@@ -385,7 +385,8 @@ def extract_page(html: str, base_url: str, *, region: str | None = None) -> Page
 
     for node in tree.css('a[href^="mailto:"]'):
         href = node.attributes.get("href") or ""
-        address = href.split("?")[0]
+        # "mailto:Info%40acme.se?subject=Hi" -> "Info@acme.se": the address only, never the link.
+        address = unquote(href[len("mailto:"):].split("?")[0]).strip()
         _add_email(emails, address, "mailto", selector="a[href^=mailto]", snippet=(node.parent.text() if node.parent else node.text()) or None)
 
     for node in tree.css('a[href^="tel:"]'):

@@ -45,6 +45,12 @@ def test_ignores_script_style_hidden_and_vendor_addresses() -> None:
     assert "test@example.com" not in values
 
 
+def test_mailto_link_yields_the_bare_address() -> None:
+    html = '<a href="mailto:Info%40Acme.se?subject=Hej">Mail</a> <a href="mailto: sales@acme.se">x</a>'
+    raw = sorted(c.raw_value for c in extract_page(html, "https://acme.se/").emails)
+    assert raw == ["Info@Acme.se", "sales@acme.se"]
+
+
 def test_mailto_ranks_above_text() -> None:
     page = extract_page(CONTACT_HTML, "https://acme.se/contact")
     by_value = {candidate.normalized_value: candidate for candidate in page.emails}

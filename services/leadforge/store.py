@@ -10,6 +10,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -390,6 +391,8 @@ async def promote_candidate(
     """Create/attach the contact with its evidence. Returns the contact id."""
     category = candidate.category or "GENERAL"
     if candidate.kind == "EMAIL":
+        # The display address is the address as written, never a link or padded text.
+        address = re.sub(r"^mailto:", "", candidate.raw_value.strip(), flags=re.IGNORECASE).strip()[:320]
         assert domain is not None and local_part is not None
         row = await (
             await conn.execute(
@@ -400,7 +403,7 @@ async def promote_candidate(
                 ON CONFLICT (normalized) DO UPDATE SET "updatedAt" = now()
                 RETURNING id
                 """,
-                (new_id(), candidate.raw_value[:320], candidate.normalized_value, local_part, domain, is_role, is_disposable, is_free),
+                (new_id(), address, candidate.normalized_value, local_part, domain, is_role, is_disposable, is_free),
             )
         ).fetchone()
         assert row is not None
