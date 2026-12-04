@@ -704,9 +704,9 @@ async def insert_company_candidates(conn: AsyncConn, run: DiscoveryRun, rows: li
             """
             INSERT INTO "CompanyCandidate" (id, "organizationId", "projectId", "sourceId", "runId", "sourceRecordId",
                 "sourceUrl", name, website, "registrationNumber", "legalForm", description, "countryIso2", "regionName",
-                "cityName", "postalCode", "addressLine", latitude, longitude, phone, "industryLabel", "industryCodes",
+                "cityName", "postalCode", "addressLine", latitude, longitude, phone, email, "industryLabel", "industryCodes",
                 "employeeRange", "foundedYear", raw, licence, status, "createdAt")
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
                 'PENDING', now())
             ON CONFLICT ("projectId", "sourceId", "sourceRecordId") DO NOTHING
             """,
@@ -714,7 +714,7 @@ async def insert_company_candidates(conn: AsyncConn, run: DiscoveryRun, rows: li
                 new_id(), run.organization_id, run.project_id, run.source_id, run.id, row["source_record_id"],
                 row.get("source_url"), row["name"], row.get("website"), row.get("registration_number"), row.get("legal_form"),
                 row.get("description"), row.get("country"), row.get("region"), row.get("city"), row.get("postal_code"),
-                row.get("address"), row.get("latitude"), row.get("longitude"), row.get("phone"), row.get("industry_label"),
+                row.get("address"), row.get("latitude"), row.get("longitude"), row.get("phone"), row.get("email"), row.get("industry_label"),
                 Jsonb(row.get("industry_codes") or []), row.get("employee_range"), row.get("founded_year"),
                 Jsonb(row.get("raw") or {}), row.get("licence"),
             ),

@@ -11,6 +11,7 @@ Finds businesses with a website tag inside the project's areas. Usage rules:
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -118,6 +119,13 @@ def _label(tags: dict[str, str]) -> str | None:
     return None
 
 
+def _email(tags: dict[str, str]) -> str | None:
+    """The first address of an email tag ("a@x.se;b@x.se" lists several)."""
+    value = tags.get("email") or tags.get("contact:email") or ""
+    first = re.split(r"[;,\s]+", value.strip())[0]
+    return first[:320] if "@" in first else None
+
+
 def to_record(element: dict[str, Any], licence: str | None) -> CompanyRecord | None:
     tags: dict[str, str] = element.get("tags") or {}
     name = tags.get("name")
@@ -144,6 +152,7 @@ def to_record(element: dict[str, Any], licence: str | None) -> CompanyRecord | N
             postal_code=tags.get("addr:postcode"),
             address=street or None,
             phone=tags.get("phone") or tags.get("contact:phone"),
+            email=_email(tags),
             latitude=lat,
             longitude=lon,
             industry_label=_label(tags),

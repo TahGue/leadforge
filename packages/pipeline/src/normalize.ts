@@ -6,14 +6,20 @@
  *  - merge automatically only on registrable domain or registration number;
  *  - a name+country match creates a duplicate candidate for human review;
  *  - existing values are never overwritten by a new source, only filled in;
- *  - every field taken from the source is recorded as a SourceObservation.
+ *  - every field taken from the source is recorded as a SourceObservation;
+ *  - an email address the source states becomes a contact only under the crawler's
+ *    own rule for unreviewed contacts: a role account on the company's domain.
  */
 import { createHash } from "node:crypto";
 import { Prisma, prisma, type CompanyCandidate } from "@leadforge/database";
 import {
   discoveryProjectSettings,
   domainSuppressionKey,
+  isDisposableDomain,
+  isFreeProvider,
+  isRoleAccount,
   normalizeCompanyName,
+  normalizeEmail,
   normalizeName,
   normalizeRegistrationNumber,
   registrableDomain,
@@ -223,6 +229,89 @@ async function recordObservations(
       confidence: 0.8,
     }));
   if (rows.length) await tx.sourceObservation.createMany({ data: rows });
+}
+
+/** Whether a source-stated address may become a contact without a person reviewing it. */
+export function sourceEmailPromotable(raw: string | null | undefined, companyDomain: string | null) {
+  if (!raw || !companyDomain) return null;
+  const email = normalizeEmail(raw);
+  if (!email.valid || isFreeProvider(email.domain) || isDisposableDomain(email.domain)) return null;
+  // Same rule as the crawler: on the company's own domain and a role account, never a named person.
+  if (registrableDomain(email.domain) !== companyDomain || !isRoleAccount(email.localPart)) return null;
+  return email;
+}
+
+/**
+ * Attach the address the source states (e.g. an OpenStreetMap email tag) as the company's
+ * general contact, with the source record as evidence. It starts DISCOVERED, so the
+ * verification stage checks its domain and mail servers like any crawled address.
+ */
+async function addSourceEmail(tx: Tx, candidate: CompanyCandidate, companyId: string, companyDomain: string | null, extractor: string) {
+  const email = sourceEmailPromotable(candidate.email, companyDomain);
+  if (!email) return;
+  const suppressed = await tx.suppressionEntry.findFirst({
+    where: {
+      liftedAt: null,
+      emailNormalized: { in: [email.normalized, domainSuppressionKey(email.domain)] },
+      OR: [{ organizationId: candidate.organizationId }, { organizationId: null }],
+    },
+    select: { id: true },
+  });
+  if (suppressed) return;
+
+  const pageUrl = candidate.sourceUrl ?? candidate.website ?? `https://${email.domain}/`;
+  const confidence = 0.8; // as stated by a source, below a mailto link on the company's own site
+  const row = await tx.emailAddress.upsert({
+    where: { normalized: email.normalized },
+    create: {
+      address: email.address,
+      normalized: email.normalized,
+      localPart: email.localPart,
+      domain: email.domain,
+      isRoleAccount: true,
+      isDisposable: false,
+      isFreeProvider: false,
+    },
+    update: {},
+  });
+  const linked = await tx.contactEmail.findFirst({ where: { emailId: row.id, contact: { companyId } }, select: { contactId: true } });
+  let contactId = linked?.contactId ?? null;
+  if (!contactId) {
+    const contact =
+      (await tx.contact.findFirst({
+        where: { companyId, type: "GENERIC_BUSINESS", category: "GENERAL", deletedAt: null },
+        orderBy: { createdAt: "asc" },
+        select: { id: true },
+      })) ??
+      (await tx.contact.create({
+        data: {
+          organizationId: candidate.organizationId,
+          companyId,
+          type: "GENERIC_BUSINESS",
+          category: "GENERAL",
+          isRoleBased: true,
+          sourceUrl: pageUrl,
+          confidence,
+        },
+        select: { id: true },
+      }));
+    contactId = contact.id;
+    await tx.contactEmail.create({ data: { contactId, emailId: row.id, isPrimary: true, confidence } });
+  }
+  await tx.sourceEvidence.create({
+    data: {
+      organizationId: candidate.organizationId,
+      companyId,
+      contactId,
+      emailId: row.id,
+      sourceId: candidate.sourceId,
+      pageUrl,
+      fieldName: "email",
+      extractedValue: email.normalized,
+      method: "source",
+      extractorVersion: extractor,
+    },
+  });
 }
 
 async function addLocation(tx: Tx, companyId: string, candidate: CompanyCandidate, place: ResolvedLocation) {
@@ -486,10 +575,12 @@ export async function processCandidate(candidateId: string, contextCache?: Map<s
         postal_code: candidate.postalCode,
         address: candidate.addressLine,
         phone: candidate.phone,
+        email: candidate.email,
         industry_label: candidate.industryLabel,
         employee_range: candidate.employeeRange,
         founded_year: candidate.foundedYear,
       });
+      await addSourceEmail(tx, candidate, companyId, domain, `source:${source.adapter ?? source.sourceType}`);
       await addLocation(tx, companyId, candidate, place);
       await addIndustries(tx, companyId, matches, candidate.sourceId);
 

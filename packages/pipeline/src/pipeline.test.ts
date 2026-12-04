@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { discoveryProjectSettings, hostFromUrl, normalizeCompanyName, normalizeRegistrationNumber, registrableDomain } from "@leadforge/shared";
 import { inScope, type ProjectScope, type ResolvedLocation, type ScopeLocation } from "./geo";
 import { naceCoverage, naceSection, normalizeNaceCode, industryAllowed } from "./taxonomy";
-import { conflictGroups, precheck } from "./normalize";
+import { conflictGroups, precheck, sourceEmailPromotable } from "./normalize";
 import { canTransition, requiresApproval } from "./projects";
 import { checkDomain, providerCategory, summarize, type Resolver } from "./verify";
 import { combine, companyScore } from "./scoring";
@@ -141,6 +141,19 @@ describe("normalization prechecks", () => {
     expect(precheck({ ...candidate, foundedYear: 1990 }, ctx(settings), false)).toEqual({ ok: false, reason: "founded_before_range" });
     expect(precheck({ ...candidate, employeeRange: "250-999" }, ctx(settings), false)).toEqual({ ok: false, reason: "employee_range_mismatch" });
     expect(precheck(candidate, ctx(settings), false).ok).toBe(true);
+  });
+});
+
+describe("source-stated email addresses", () => {
+  it("promotes only a role account on the company's own domain", () => {
+    expect(sourceEmailPromotable("mailto:Info@Acme.se", "acme.se")?.normalized).toBe("info@acme.se");
+    expect(sourceEmailPromotable("contact@mail.acme.se", "acme.se")?.address).toBe("contact@mail.acme.se");
+    expect(sourceEmailPromotable("anna.berg@acme.se", "acme.se")).toBeNull(); // a person: human review only
+    expect(sourceEmailPromotable("info@other.se", "acme.se")).toBeNull();
+    expect(sourceEmailPromotable("info@gmail.com", "gmail.com")).toBeNull();
+    expect(sourceEmailPromotable("not an address", "acme.se")).toBeNull();
+    expect(sourceEmailPromotable("info@acme.se", null)).toBeNull();
+    expect(sourceEmailPromotable(null, "acme.se")).toBeNull();
   });
 });
 

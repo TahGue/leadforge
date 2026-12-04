@@ -38,6 +38,8 @@ class CompanyRecord(BaseModel):
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
     phone: str | None = Field(default=None, max_length=40)
+    # A contact address the source itself states. It is verified and screened like any other.
+    email: str | None = Field(default=None, max_length=320)
     industry_label: str | None = Field(default=None, max_length=200)
     industry_codes: list[IndustryCode] = Field(default_factory=list)
     employee_range: str | None = Field(default=None, max_length=40)
@@ -49,6 +51,14 @@ class CompanyRecord(BaseModel):
     @classmethod
     def upper(cls, value: str | None) -> str | None:
         return value.upper() if value else value
+
+    @field_validator("email")
+    @classmethod
+    def bare_email(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        value = value.strip().removeprefix("mailto:").strip()
+        return value if "@" in value and " " not in value else None
 
     @field_validator("website")
     @classmethod

@@ -222,8 +222,8 @@ describe("discovery project lifecycle", () => {
 
   it("normalizes source records: geography, taxonomy, dedup, provenance, crawl jobs", async () => {
     await stage(projectId, userSourceId, [
-      { name: `Bygg Väst AB ${stamp}`, website: `https://bygg-vast-${stamp}.se`, countryIso2: "SE", cityName: "Göteborg", industryCodes: [{ scheme: "SNI", code: "41200" }], registrationNumber: `556${String(stamp).slice(-7)}` },
-      { name: `Mölndal Bygg AB ${stamp}`, website: `https://molndal-${stamp}.se`, countryIso2: "SE", cityName: "Mölndal", industryLabel: "Byggföretag" },
+      { name: `Bygg Väst AB ${stamp}`, website: `https://bygg-vast-${stamp}.se`, countryIso2: "SE", cityName: "Göteborg", industryCodes: [{ scheme: "SNI", code: "41200" }], registrationNumber: `556${String(stamp).slice(-7)}`, email: `Info@bygg-vast-${stamp}.se` },
+      { name: `Mölndal Bygg AB ${stamp}`, website: `https://molndal-${stamp}.se`, countryIso2: "SE", cityName: "Mölndal", industryLabel: "Byggföretag", email: `molndal.bygg.${stamp}@gmail.com` },
       { name: `Stockholm Bygg AB ${stamp}`, website: `https://sthlm-${stamp}.se`, countryIso2: "SE", cityName: "Stockholm", industryCodes: [{ scheme: "NACE", code: "41.20" }] },
       { name: `Kod AB ${stamp}`, website: `https://kod-${stamp}.se`, countryIso2: "SE", cityName: "Göteborg", industryCodes: [{ scheme: "NACE", code: "62.01" }] },
       { name: `Rivning AB ${stamp}`, website: `https://rivning-${stamp}.se`, countryIso2: "SE", cityName: "Göteborg", description: "Demolition specialists", industryCodes: [{ scheme: "NACE", code: "43.11" }] },
@@ -255,6 +255,20 @@ describe("discovery project lifecycle", () => {
     expect(company.crawlJobs).toHaveLength(1);
     expect(company.confidenceDetail).toHaveProperty("components");
 
+    // The address the source states becomes the general contact, with the source as evidence.
+    const sourceEmail = await prisma.emailAddress.findUniqueOrThrow({
+      where: { normalized: `info@bygg-vast-${stamp}.se` },
+      include: { contacts: { include: { contact: true } }, evidence: true },
+    });
+    expect(sourceEmail.address).toBe(`Info@bygg-vast-${stamp}.se`);
+    expect(sourceEmail.status).toBe("DISCOVERED");
+    expect(sourceEmail.contacts.map((c) => [c.contact.companyId, c.contact.type])).toEqual([[company.id, "GENERIC_BUSINESS"]]);
+    expect(sourceEmail.evidence.map((e) => [e.method, e.sourceId])).toEqual([["source", userSourceId]]);
+    expect(company.observations.some((o) => o.fieldName === "email")).toBe(true);
+    // A free-mail address is kept as an observation only: no contact without a person's review.
+    expect(await prisma.emailAddress.count({ where: { normalized: `molndal.bygg.${stamp}@gmail.com` } })).toBe(0);
+    expect(await prisma.sourceObservation.count({ where: { fieldName: "email", fieldValue: `molndal.bygg.${stamp}@gmail.com` } })).toBe(1);
+
     const evidence = await body(await companyEvidence.GET(req(`/api/v1/companies/${company.id}/evidence`), ctx({ id: company.id })));
     expect(evidence.data.observations.length).toBeGreaterThan(3);
 
@@ -281,7 +295,7 @@ describe("discovery project lifecycle", () => {
     const all = await body(await results.GET(req(`/api/v1/discovery-projects/${projectId}/results`), ctx({ id: projectId })));
     expect(all.data).toHaveLength(2);
     const strict = await body(await results.GET(req(`/api/v1/discovery-projects/${projectId}/results?strict=1`), ctx({ id: projectId })));
-    expect(strict.data).toHaveLength(0); // no contacts crawled yet
+    expect(strict.data).toHaveLength(1); // nothing crawled yet: only the company whose source stated an address
   });
 });
 

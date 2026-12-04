@@ -1628,6 +1628,8 @@ model CompanyCandidate {
   latitude           Float?
   longitude          Float?
   phone              String?
+  /// Contact address stated by the source itself (e.g. an OSM email tag).
+  email              String?
   industryLabel      String?
   /// [{ scheme: "NACE", code: "41.20" }]
   industryCodes      Json          @default("[]")

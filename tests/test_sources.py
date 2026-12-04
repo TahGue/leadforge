@@ -96,7 +96,7 @@ def test_overpass_record_parsing() -> None:
         "id": 42,
         "lat": 57.7,
         "lon": 11.9,
-        "tags": {"name": "Snickeri AB", "website": "snickeri.se", "craft": "carpenter", "addr:city": "Göteborg", "phone": "+46 31 00 00 00"},
+        "tags": {"name": "Snickeri AB", "website": "snickeri.se", "craft": "carpenter", "addr:city": "Göteborg", "phone": "+46 31 00 00 00", "contact:email": "Info@snickeri.se; order@snickeri.se"},
     }
     record = to_record(element, "ODbL 1.0")
     assert record is not None
@@ -104,6 +104,10 @@ def test_overpass_record_parsing() -> None:
     assert record.website == "https://snickeri.se"
     assert record.industry_label == "craft=carpenter"
     assert record.licence == "ODbL 1.0"
+    assert record.email == "Info@snickeri.se"  # the first of several, as written
+    assert record.row()["email"] == "Info@snickeri.se"
+    unusable = to_record({"type": "node", "id": 2, "tags": {"name": "Utan", "website": "utan.se", "email": "ring oss"}}, None)
+    assert unusable is not None and unusable.email is None
     assert to_record({"type": "node", "id": 1, "tags": {"name": "No site"}}, None) is None
     farm = to_record({"type": "way", "id": 7, "center": {"lat": 37.9, "lon": 23.7}, "tags": {"name": "Ktima Nikou", "website": "https://ktima.gr", "product": "olive_oil;wine"}}, None)
     assert farm is not None and farm.description == "product: olive oil;wine"
